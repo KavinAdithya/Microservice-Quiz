@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 @AllArgsConstructor
 @RestController
@@ -24,7 +25,7 @@ public class NotificationController {
     public ResponseEntity<?> sendEmail(@RequestParam("to") String to) {
         String body = "Welcome Kavin \n \t Writing behalf of tech-crack this email is Testing purpose ignore it.";
 
-        EmailNotificationModel emailNotificationModel = new EmailNotificationModel(to, "Quiz Application Email Test", body);
+        EmailNotificationModel emailNotificationModel = new EmailNotificationModel(UUID.randomUUID(), to, "Quiz Application Email Test", body);
 
         notificationService.sendNotification(emailNotificationModel);
 
