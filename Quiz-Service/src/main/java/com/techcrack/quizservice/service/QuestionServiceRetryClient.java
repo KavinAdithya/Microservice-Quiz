@@ -7,6 +7,7 @@ import io.github.resilience4j.bulkhead.annotation.Bulkhead;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.ratelimiter.annotation.RateLimiter;
 import io.github.resilience4j.retry.annotation.Retry;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -58,7 +59,9 @@ public class QuestionServiceRetryClient {
     )
     public List<QuestionDto> getAllQuestions(List<Long> questionIds) {
 
-        return questionClient.getAllQuestions(questionIds).getBody();
+        ResponseEntity<List<QuestionDto>> response = questionClient.getAllQuestions(questionIds);
+
+        return response != null ? response.getBody() : List.of();
     }
 
     public List<QuestionDto> getAllQuestionsFallback(

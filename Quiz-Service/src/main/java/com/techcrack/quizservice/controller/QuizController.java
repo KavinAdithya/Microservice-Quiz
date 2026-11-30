@@ -1,5 +1,6 @@
 package com.techcrack.quizservice.controller;
 
+import com.techcrack.quizservice.constant.SortingOrder;
 import com.techcrack.quizservice.entity.Category;
 import com.techcrack.quizservice.entity.Quiz;
 import com.techcrack.quizservice.model.quiz.request.QuizAnswerSubmissionRequest;
@@ -60,7 +61,7 @@ public class QuizController {
                 @RequestParam(defaultValue = "0") int page,
                 @RequestParam(defaultValue = "10") int size,
                 @RequestParam(defaultValue = "id") String sortBy,
-                @RequestParam(defaultValue = "asc") String direction
+                @RequestParam(defaultValue = "ASC") SortingOrder direction
     ) {
 
         PaginationModel paginationModel = new PaginationModel(page, size, sortBy, direction);

@@ -1,7 +1,9 @@
 package com.techcrack.quizservice.service;
 
+import com.techcrack.quizservice.constant.SortingOrder;
 import com.techcrack.quizservice.entity.Category;
 import com.techcrack.quizservice.entity.Quiz;
+import com.techcrack.quizservice.exception.*;
 import com.techcrack.quizservice.feign.AuthenticationServiceClient;
 import com.techcrack.quizservice.feign.QuestionServiceClient;
 import com.techcrack.quizservice.kafka.NotificationProducer;
@@ -17,10 +19,12 @@ import com.techcrack.quizservice.notification.email.QuizEmailProducerStrategy;
 import com.techcrack.quizservice.repository.QuizRepository;
 import lombok.AllArgsConstructor;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 @Service
 @AllArgsConstructor
@@ -37,10 +41,17 @@ public class QuizService {
 
 
     public boolean createQuiz(QuizCreateRequest request) {
-        List<QuestionDto> questions = questionClient.findAllQuestions().getBody();
+        ResponseEntity<List<QuestionDto>> response = questionClient.findAllQuestions();
 
-        assert questions != null;
-        List<Long> questionIds = questions
+        if (response == null)
+            return false;
+
+        List<QuestionDto> questions = response.getBody();
+
+        if (questions == null)
+            return false;
+
+        List<Long> questionIds = Objects.requireNonNull(questions)
                 .stream()
                 .map(QuestionDto::id)
                 .toList();
@@ -51,7 +62,18 @@ public class QuizService {
     }
 
     public boolean createQuizRandom(QuizCreateRandomRequest request) {
-        List<Long> questions = questionClient.getRandomQuestionsByCategory(request.category(), request.questions()).getBody();
+        if (request == null || request.category() == null ||request.category() == Category.UNKNOWN || request.questions() <= 0)
+            return false;
+
+        ResponseEntity<List<Long>> response = questionClient.getRandomQuestionsByCategory(request.category(), request.questions());
+
+        if (response == null)
+            return false;
+
+        List<Long> questions = response.getBody();
+
+        if (questions == null)
+            return false;
 
         save(request.quizName(), request.category(), questions);
 
@@ -73,15 +95,24 @@ public class QuizService {
 
     public QuizQuestionResponse getRandomQuizByCategory(Category category, PaginationModel pagination) {
 
+        if (category == null || category == Category.UNKNOWN)
+            throw new InvalidCategoryException("Invalid category");
+
+        if (pagination == null || pagination.size() <= 0 || pagination.page() <= 0 || pagination.direction() == null)
+            throw new InvalidPaginationDetailException("Invalid Pagination Details");
+
         if (!Objects.equals(pagination.sortBy(), "id")) {
-            throw new RuntimeException("Invalid Sorting column");
+            throw new InvalidPaginationDetailException("Invalid Sorting column");
         }
 
-        Sort sort = Objects.equals(pagination.direction(), "asc") ?
+        Sort sort = Objects.equals(pagination.direction(), SortingOrder.ASC) ?
                     Sort.by(pagination.sortBy()).ascending() :
                     Sort.by(pagination.sortBy()).descending();
 
         Quiz quiz = repository.getRandomQuizByCategory(category.name());
+
+        if (quiz == null)
+            throw new QuizNotFoundException("No Random quiz exists");
 
         List<Long> questionIds = quiz.getQuestionIds()
                                         .stream()
@@ -90,13 +121,18 @@ public class QuizService {
                                         .limit(pagination.size())
                                         .toList();
 
-        System.out.println("QUESTION IDS : " + questionIds);
         List<QuestionDto> questionDtos = questionRetryClient.getAllQuestions(questionIds);
+
+        if (questionDtos == null)
+            throw new QuestionNotFoundException("Question Not exists !!!");
 
         return new QuizQuestionResponse(quiz.getId(), quiz.getName(), category, questionDtos);
     }
 
     public QuizResultResponse submitAnswers(QuizAnswerSubmissionRequest submissionRequest) {
+        if (submissionRequest == null || submissionRequest.answerSubmitRequests() == null || submissionRequest.quizId() <= 0)
+            throw new InvalidAnswerSubmissionRequestDataException("Invalid Answer submission data");
+
         Quiz quiz = repository.findById(submissionRequest.quizId())
                 .orElseThrow(() -> new RuntimeException("Invalid Quiz Id"));
 
@@ -117,10 +153,8 @@ public class QuizService {
         boolean isPublished = produceNotification.produceEmailNotification(new QuizEmailProducerStrategy(authClient, "Quiz Result !!!!", quiz, response));
 
         if (!isPublished)
-            System.out.println("Notification has been produced");
+            throw new EventPublishingFailedException("Notification has been produced");
 
         return response;
     }
-
-
 }
