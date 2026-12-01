@@ -15,6 +15,7 @@ import com.techcrack.quizservice.model.quiz.request.QuizCreateRequest;
 import com.techcrack.quizservice.model.quiz.response.QuizQuestionResponse;
 import com.techcrack.quizservice.model.quiz.response.QuizResultResponse;
 import com.techcrack.quizservice.model.template.PaginationModel;
+import com.techcrack.quizservice.model.user.LoggedInUserDetail;
 import com.techcrack.quizservice.notification.email.QuizEmailProducerStrategy;
 import com.techcrack.quizservice.repository.QuizRepository;
 import lombok.AllArgsConstructor;
@@ -130,31 +131,50 @@ public class QuizService {
     }
 
     public QuizResultResponse submitAnswers(QuizAnswerSubmissionRequest submissionRequest) {
-        if (submissionRequest == null || submissionRequest.answerSubmitRequests() == null || submissionRequest.quizId() <= 0)
+        if (validateAnswerSubmissionData(submissionRequest))
             throw new InvalidAnswerSubmissionRequestDataException("Invalid Answer submission data");
 
         Quiz quiz = repository.findById(submissionRequest.quizId())
-                .orElseThrow(() -> new RuntimeException("Invalid Quiz Id"));
+                .orElseThrow(() -> new QuizNotFoundException("Invalid Quiz Id"));
 
         Long totalCorrectAnswers = questionRetryClient.findCorrectAnswerScore(submissionRequest);
 
-        if (totalCorrectAnswers == null)
-            throw new RuntimeException("Failed to evaluate quiz. try again");
+        if (totalCorrectAnswers == null || totalCorrectAnswers < 0)
+            throw new InvalidQuestionServiceResultException("Failed to evaluate quiz. try again");
 
-        long currentUserId = Objects.requireNonNull(authClient.getCurrentUser().getBody()).userId();
+        ResponseEntity<LoggedInUserDetail> loggedInUserDetailResponse = authClient.getCurrentUser();
 
-        boolean isAttemptCreated = quizAttemptService.createQuizAttemptFromAnswerSubmission(new QuizAttemptDetails(quiz, quiz.getQuestionIds().size(), totalCorrectAnswers, currentUserId));
+        if (loggedInUserDetailResponse == null)
+            throw new InvalidAuthenticationServiceResultException("Authentication Response is null");
+
+        LoggedInUserDetail loggedInUserDetail = loggedInUserDetailResponse.getBody();
+
+        if (loggedInUserDetail == null)
+            throw new InvalidAuthenticationServiceResultException("No user details got from auth service");
+
+        boolean isAttemptCreated = quizAttemptService.createQuizAttemptFromAnswerSubmission(new QuizAttemptDetails(quiz, quiz.getQuestionIds().size(), totalCorrectAnswers, loggedInUserDetail.userId()));
 
         if (!isAttemptCreated)
-            throw new RuntimeException("Failed to create attempt");
+            throw new QuizAttemptException("Failed to create attempt from quiz submission");
 
         QuizResultResponse response = new QuizResultResponse(quiz.getQuestionIds().size(), totalCorrectAnswers, quiz.getQuestionIds().size() - totalCorrectAnswers);
 
         boolean isPublished = produceNotification.produceEmailNotification(new QuizEmailProducerStrategy(authClient, "Quiz Result !!!!", quiz, response));
 
         if (!isPublished)
-            throw new EventPublishingFailedException("Notification has been produced");
+            throw new EventPublishingFailedException("Notification has not produced");
 
         return response;
     }
+
+    private boolean validateAnswerSubmissionData(QuizAnswerSubmissionRequest submissionRequest) {
+        return  submissionRequest == null ||
+                submissionRequest.quizId() == null ||
+                submissionRequest.quizId() <= 0 ||
+                submissionRequest.answerSubmitRequests() == null ||
+                submissionRequest.answerSubmitRequests().isEmpty() ||
+                submissionRequest.answerSubmitRequests().stream().anyMatch(x -> x.answerOptionId() <= 0 || x.questionId() <= 0);
+
+    }
+
 }

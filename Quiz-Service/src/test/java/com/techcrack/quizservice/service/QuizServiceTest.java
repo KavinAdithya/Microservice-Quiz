@@ -3,19 +3,19 @@ package com.techcrack.quizservice.service;
 import com.techcrack.quizservice.constant.SortingOrder;
 import com.techcrack.quizservice.entity.Category;
 import com.techcrack.quizservice.entity.Quiz;
-import com.techcrack.quizservice.exception.InvalidCategoryException;
-import com.techcrack.quizservice.exception.InvalidPaginationDetailException;
-import com.techcrack.quizservice.exception.QuestionNotFoundException;
-import com.techcrack.quizservice.exception.QuizNotFoundException;
+import com.techcrack.quizservice.exception.*;
 import com.techcrack.quizservice.feign.AuthenticationServiceClient;
 import com.techcrack.quizservice.feign.QuestionServiceClient;
 import com.techcrack.quizservice.kafka.NotificationProducer;
+import com.techcrack.quizservice.model.question.QuestionAnswerSubmissionRequest;
+import com.techcrack.quizservice.model.quiz.request.QuizAnswerSubmissionRequest;
 import com.techcrack.quizservice.model.quiz.request.QuizCreateRandomRequest;
 import com.techcrack.quizservice.model.quiz.request.QuizCreateRequest;
 import com.techcrack.quizservice.model.quiz.response.QuizQuestionResponse;
+import com.techcrack.quizservice.model.quiz.response.QuizResultResponse;
 import com.techcrack.quizservice.model.template.PaginationModel;
+import com.techcrack.quizservice.model.user.LoggedInUserDetail;
 import com.techcrack.quizservice.repository.QuizRepository;
-import org.antlr.stringtemplate.language.Cat;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,10 +26,10 @@ import org.springframework.http.ResponseEntity;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyByte;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -70,21 +70,32 @@ class QuizServiceTest {
         @Test
         public void createQuizTest() {
             final Category category = Category.JAVA;
-            final int questionNumber = 5;
 
             // Prepare
             when(questionClient.findAllQuestions())
                     .thenReturn(ResponseEntity.ok(new ArrayList<>()));
+            when(repository.save(any(Quiz.class)))
+                    .thenAnswer(invocation -> invocation.getArgument(0));
+
+            boolean res = quizService.createQuiz(new QuizCreateRequest("New Quiz"));
+
+            assertTrue(res);
+        }
+
+        @Test
+        public void createQuizRandomTest() {
+            final Category category = Category.JAVA;
+            final int questionNumber = 5;
+
+            // Prepare
             when(questionClient.getRandomQuestionsByCategory(category, questionNumber))
                     .thenReturn(ResponseEntity.ok(new ArrayList<>()));
 
             when(repository.save(any(Quiz.class)))
                     .thenAnswer(invocation -> invocation.getArgument(0));
 
-            boolean res = quizService.createQuiz(new QuizCreateRequest("New Quiz"));
             boolean randomResult = quizService.createQuizRandom(new QuizCreateRandomRequest(category, "New Quiz", questionNumber));
 
-            assertTrue(res);
             assertTrue(randomResult);
         }
 
@@ -95,9 +106,19 @@ class QuizServiceTest {
                     .thenReturn(null);
 
             boolean res = quizService.createQuiz(new QuizCreateRequest("New Quiz"));
-            boolean randomResult = quizService.createQuizRandom(new QuizCreateRandomRequest(Category.JAVA, "New Quiz", 2));
 
             assertFalse(res);
+            verifyNoInteractions(repository);
+        }
+
+        @Test
+        public void createQuizRandomNullTest() {
+            // Prepare
+            when(questionClient.getRandomQuestionsByCategory(Category.JAVA, 2))
+                    .thenReturn(null);
+
+            boolean randomResult = quizService.createQuizRandom(new QuizCreateRandomRequest(Category.JAVA, "New Quiz", 2));
+
             assertFalse(randomResult);
 
             verifyNoInteractions(repository);
@@ -111,10 +132,8 @@ class QuizServiceTest {
 
 
             boolean res = quizService.createQuiz(new QuizCreateRequest("New Quiz"));
-            boolean randomResult = quizService.createQuizRandom(new QuizCreateRandomRequest(Category.JAVA, "New Quiz", 2));
 
             assertFalse(res);
-            assertFalse(randomResult);
 
             verifyNoInteractions(repository);
         }
@@ -195,6 +214,143 @@ class QuizServiceTest {
             QuestionNotFoundException questionNotFoundException = assertThrows(QuestionNotFoundException.class, () -> quizService.getRandomQuizByCategory(category, dataWithModel));
 
             assertEquals("Question Not exists !!!", questionNotFoundException.getMessage());
+        }
+    }
+
+    @Nested
+    public class QuizAnswerSubmissionTest {
+
+        @Test
+        public void submitAnswerRequestValidationTest() {
+            final List<QuestionAnswerSubmissionRequest> validData = List.of(new QuestionAnswerSubmissionRequest(1, 2));
+              assertThrows(InvalidAnswerSubmissionRequestDataException.class, () -> quizService.submitAnswers(null));
+              assertThrows(InvalidAnswerSubmissionRequestDataException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(
+                      null,
+                      validData
+              )));
+              assertThrows(InvalidAnswerSubmissionRequestDataException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(
+                      1L,
+                      null
+              )));
+              assertThrows(InvalidAnswerSubmissionRequestDataException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(
+                    1L,
+                    List.of()
+              )));
+              assertThrows(InvalidAnswerSubmissionRequestDataException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(
+                      -1L,
+                      validData
+              )));
+
+              assertThrows(InvalidAnswerSubmissionRequestDataException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(
+                      1L,
+                      List.of(new QuestionAnswerSubmissionRequest(-1, 1))
+              )));
+
+            assertThrows(InvalidAnswerSubmissionRequestDataException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(
+                    1L,
+                    List.of(new QuestionAnswerSubmissionRequest(1, -1))
+            )));
+
+        }
+
+        @Test
+        public void invalidQuizIdTest() {
+            final List<QuestionAnswerSubmissionRequest> validData = List.of(new QuestionAnswerSubmissionRequest(1, 2));
+
+            when(repository.findById(anyLong()))
+                    .thenReturn(Optional.empty());
+
+            assertThrows(QuizNotFoundException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(1L, validData)));
+        }
+
+        @Test
+        public void questionServiceEvaluationResultIsWrongTest() {
+            final List<QuestionAnswerSubmissionRequest> validData = List.of(new QuestionAnswerSubmissionRequest(1, 2));
+            final Quiz quiz = mock(Quiz.class);
+
+            when(repository.findById(anyLong()))
+                    .thenReturn(Optional.of(quiz));
+            when(questionRetryClient.findCorrectAnswerScore(any()))
+                    .thenReturn(-1L);
+
+            assertThrows(InvalidQuestionServiceResultException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(1L, validData)));
+        }
+
+        @Test
+        public void authServiceEvaluationFailedTest() {
+            final List<QuestionAnswerSubmissionRequest> validData = List.of(new QuestionAnswerSubmissionRequest(1, 2));
+            final Quiz quiz = mock(Quiz.class);
+            final LoggedInUserDetail loggedInUserDetail = mock(LoggedInUserDetail.class);
+
+            when(repository.findById(anyLong()))
+                    .thenReturn(Optional.of(quiz));
+            when(questionRetryClient.findCorrectAnswerScore(any()))
+                    .thenReturn(1L);
+            when(authClient.getCurrentUser())
+                    .thenReturn(ResponseEntity.ok(null));
+
+            assertThrows(InvalidAuthenticationServiceResultException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(1L, validData)));
+
+        }
+
+        @Test
+        public void quizAttemptFailedCreationTest() {
+            final List<QuestionAnswerSubmissionRequest> validData = List.of(new QuestionAnswerSubmissionRequest(1, 2));
+            final Quiz quiz = mock(Quiz.class);
+
+            when(repository.findById(anyLong()))
+                    .thenReturn(Optional.of(quiz));
+            when(questionRetryClient.findCorrectAnswerScore(any()))
+                    .thenReturn(1L);
+            when(authClient.getCurrentUser())
+                    .thenReturn(ResponseEntity.ok(new LoggedInUserDetail(1, "", "", "")));
+            when(quizAttemptService.createQuizAttemptFromAnswerSubmission(any()))
+                    .thenReturn(false);
+
+            assertThrows(QuizAttemptException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(1L, validData)));
+        }
+
+        @Test
+        public void failedToProduceEventInKafkaForNotificationServiceTest() {
+            final List<QuestionAnswerSubmissionRequest> validData = List.of(new QuestionAnswerSubmissionRequest(1, 2));
+            final Quiz quiz = mock(Quiz.class);
+
+            when(repository.findById(anyLong()))
+                    .thenReturn(Optional.of(quiz));
+            when(questionRetryClient.findCorrectAnswerScore(any()))
+                    .thenReturn(1L);
+            when(authClient.getCurrentUser())
+                    .thenReturn(ResponseEntity.ok(new LoggedInUserDetail(1, "", "", "")));
+            when(quizAttemptService.createQuizAttemptFromAnswerSubmission(any()))
+                    .thenReturn(true);
+            when(produceNotification.produceEmailNotification(any()))
+                    .thenReturn(false);
+
+            assertThrows(EventPublishingFailedException.class, () -> quizService.submitAnswers(new QuizAnswerSubmissionRequest(1L, validData)));
+        }
+
+
+        @Test
+        public void successfullySubmitAnswerTest() {
+            final List<QuestionAnswerSubmissionRequest> validData = List.of(new QuestionAnswerSubmissionRequest(1, 2));
+            final Quiz quiz = mock(Quiz.class);
+
+            when(repository.findById(anyLong()))
+                    .thenReturn(Optional.of(quiz));
+            when(questionRetryClient.findCorrectAnswerScore(any()))
+                    .thenReturn(1L);
+            when(authClient.getCurrentUser())
+                    .thenReturn(ResponseEntity.ok(new LoggedInUserDetail(1, "", "", "")));
+            when(quizAttemptService.createQuizAttemptFromAnswerSubmission(any()))
+                    .thenReturn(true);
+            when(produceNotification.produceEmailNotification(any()))
+                    .thenReturn(true);
+            when(quiz.getQuestionIds())
+                    .thenReturn(List.of(1L, 2L));
+
+            QuizResultResponse resultResponse = quizService.submitAnswers(new QuizAnswerSubmissionRequest(1L, validData));
+
+            assertEquals(new QuizResultResponse(2, 1, 1), resultResponse);
         }
     }
 }
