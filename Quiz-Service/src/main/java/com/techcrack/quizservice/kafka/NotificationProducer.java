@@ -15,6 +15,9 @@ public class NotificationProducer {
     private KafkaConfiguration kafkaConfiguration;
 
     public boolean produceEmailNotification(EmailProducer data) {
+        if (data == null)
+            return false;
+
         EmailNotificationModel emailNotificationModel = new EmailNotificationModel(
                 UUID.randomUUID(),
                 data.to(),
@@ -22,7 +25,11 @@ public class NotificationProducer {
                 data.body()
         );
 
-        kafkaTemplate.send(kafkaConfiguration.getNotificationTopic(), "email-notify", emailNotificationModel);
+        try {
+            kafkaTemplate.send(kafkaConfiguration.getNotificationTopic(), "email-notify", emailNotificationModel);
+        } catch (Exception e) {
+            return false;
+        }
 
         return true;
     }
