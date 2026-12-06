@@ -29,12 +29,7 @@ public class SpringSecurityJwtFilter extends OncePerRequestFilter {
 
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
-        System.out.println("JWT FILTER EXECUTED: "
-                + request.getRequestURI());
         authenticateCurrentUser(request, response);
-
-        System.out.println("CURRENT AUTH: "
-                + SecurityContextHolder.getContext().getAuthentication());
 
         filterChain.doFilter(request, response);
     }
@@ -45,7 +40,13 @@ public class SpringSecurityJwtFilter extends OncePerRequestFilter {
         if (authHeader == null || !authHeader.startsWith("Bearer"))
             return;
 
+        if (SecurityContextHolder.getContext().getAuthentication() != null)
+            return;
+
         String token = authHeader.substring(7);
+
+        if (!jwtService.validateToken(token))
+            return;
 
         String username = null;
         try {
@@ -54,18 +55,9 @@ public class SpringSecurityJwtFilter extends OncePerRequestFilter {
             if (username == null || SecurityContextHolder.getContext().getAuthentication() != null)
                 return;
 
-            if (!jwtService.validateToken(token))
-                return;
-
         } catch (JwtException | IllegalArgumentException ex) {
             return;
         }
-
-        if (username == null || SecurityContextHolder.getContext().getAuthentication() != null)
-            return;
-
-        if (!jwtService.validateToken(token))
-            return;
 
         List<SimpleGrantedAuthority> roles = jwtService.extractRoles(token);
 
@@ -76,12 +68,5 @@ public class SpringSecurityJwtFilter extends OncePerRequestFilter {
         );
 
         SecurityContextHolder.getContext().setAuthentication(authentication);
-
-        System.out.println("Authenticated: " +
-                SecurityContextHolder.getContext().getAuthentication().isAuthenticated());
-
-        System.out.println("Authorities: " +
-                SecurityContextHolder.getContext().getAuthentication().getAuthorities());
-
     }
 }
