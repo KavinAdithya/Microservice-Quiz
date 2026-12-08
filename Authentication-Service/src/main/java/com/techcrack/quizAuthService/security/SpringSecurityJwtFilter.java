@@ -1,35 +1,35 @@
 package com.techcrack.quizAuthService.security;
 
-import com.techcrack.quizAuthService.service.CustomerUserDetailService;
 import com.techcrack.quizAuthService.service.JwtService;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.jspecify.annotations.NonNull;
 import org.springframework.context.ApplicationContext;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.List;
 
 @Component
 public class SpringSecurityJwtFilter extends OncePerRequestFilter {
     private final JwtService jwtService;
-    private final ApplicationContext context;
 
     public SpringSecurityJwtFilter(JwtService jwtService, ApplicationContext context) {
         this.jwtService = jwtService;
-        this.context = context;
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
+    protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
         authenticateCurrentUser(request, response);
+
         filterChain.doFilter(request, response);
     }
 
@@ -39,7 +39,13 @@ public class SpringSecurityJwtFilter extends OncePerRequestFilter {
         if (authHeader == null || !authHeader.startsWith("Bearer"))
             return;
 
+        if (SecurityContextHolder.getContext().getAuthentication() != null)
+            return;
+
         String token = authHeader.substring(7);
+
+        if (!jwtService.validateToken(token))
+            return;
 
         String username = null;
         try {
@@ -48,26 +54,16 @@ public class SpringSecurityJwtFilter extends OncePerRequestFilter {
             if (username == null || SecurityContextHolder.getContext().getAuthentication() != null)
                 return;
 
-            if (!jwtService.validateToken(token))
-                return;
-
         } catch (JwtException | IllegalArgumentException ex) {
             return;
         }
 
-        if (username == null || SecurityContextHolder.getContext().getAuthentication() != null)
-            return;
-
-        UserDetails userDetails = context.getBean(CustomerUserDetailService.class)
-                .loadUserByUsername(username);
-
-        if (!jwtService.validateToken(token))
-            return;
+        List<SimpleGrantedAuthority> roles = jwtService.extractRoles(token);
 
         Authentication authentication = new UsernamePasswordAuthenticationToken(
-                userDetails,
+                username,
                 null,
-                userDetails.getAuthorities()
+                roles
         );
 
         SecurityContextHolder.getContext().setAuthentication(authentication);

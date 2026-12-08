@@ -4,6 +4,8 @@ import com.techcrack.questionService.dto.QuestionAnswerSubmissionRequest;
 import com.techcrack.questionService.dto.question.QuestionDto;
 import com.techcrack.questionService.entity.Category;
 import com.techcrack.questionService.entity.Question;
+import com.techcrack.questionService.exception.AnswerSubmissionException;
+import com.techcrack.questionService.exception.InvalidQuestionDetailException;
 import com.techcrack.questionService.repository.QuestionRepository;
 import org.springframework.stereotype.Service;
 
@@ -25,8 +27,11 @@ public class QuestionService {
     }
 
     public Question findQuestionById(long questionId) {
+        if (questionId <= 0)
+            throw new InvalidQuestionDetailException("Question Id cannot be zero or negative.");
+
         return repository.findById(questionId)
-                .orElseThrow(() -> new RuntimeException("Invalid Question Id"));
+                .orElseThrow(() -> new InvalidQuestionDetailException("Question Id doesn't associate with any question."));
     }
 
     public List<Long> getRandomQuestionsByCategory(Category category, int count) {
@@ -35,15 +40,15 @@ public class QuestionService {
     }
 
     public List<Question> findAllQuestionsById(List<Long> questionIds) {
-        try {
-            Thread.sleep(10000);
-        } catch (InterruptedException e) {
-            System.out.println("Thread Awake in Random Question By Category");
-        }
+        if (questionIds == null || questionIds.isEmpty())
+            return List.of();
         return repository.getAllQuestionsById(questionIds);
     }
 
     public long submitAnswers(List<QuestionAnswerSubmissionRequest> submissionRequests) {
+        if (submissionRequests == null || submissionRequests.isEmpty() || submissionRequests.stream().anyMatch(x -> x == null || x.answerOptionId() <= 0 || x.questionId() <= 0))
+            throw new AnswerSubmissionException("Invalid answer submission details");
+
         Map<Long, QuestionAnswerSubmissionRequest> map = submissionRequests
                 .stream()
                 .collect(Collectors.toMap(QuestionAnswerSubmissionRequest::questionId, x -> x));

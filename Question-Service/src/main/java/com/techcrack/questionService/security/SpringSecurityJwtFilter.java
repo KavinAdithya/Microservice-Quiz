@@ -30,6 +30,7 @@ public class SpringSecurityJwtFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
         authenticateCurrentUser(request, response);
+
         filterChain.doFilter(request, response);
     }
 
@@ -39,7 +40,13 @@ public class SpringSecurityJwtFilter extends OncePerRequestFilter {
         if (authHeader == null || !authHeader.startsWith("Bearer"))
             return;
 
+        if (SecurityContextHolder.getContext().getAuthentication() != null)
+            return;
+
         String token = authHeader.substring(7);
+
+        if (!jwtService.validateToken(token))
+            return;
 
         String username = null;
         try {
@@ -48,18 +55,9 @@ public class SpringSecurityJwtFilter extends OncePerRequestFilter {
             if (username == null || SecurityContextHolder.getContext().getAuthentication() != null)
                 return;
 
-            if (!jwtService.validateToken(token))
-                return;
-
         } catch (JwtException | IllegalArgumentException ex) {
             return;
         }
-
-        if (SecurityContextHolder.getContext().getAuthentication() != null)
-            return;
-
-        if (!jwtService.validateToken(token))
-            return;
 
         List<SimpleGrantedAuthority> roles = jwtService.extractRoles(token);
 

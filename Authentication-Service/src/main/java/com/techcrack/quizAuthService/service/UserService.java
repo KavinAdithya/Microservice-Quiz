@@ -3,8 +3,12 @@ package com.techcrack.quizAuthService.service;
 import com.techcrack.quizAuthService.dto.*;
 import com.techcrack.quizAuthService.entity.CustomUserDetail;
 import com.techcrack.quizAuthService.entity.User;
+import com.techcrack.quizAuthService.exception.DependencyMissedException;
+import com.techcrack.quizAuthService.exception.UnAuthenticatedException;
+import com.techcrack.quizAuthService.exception.UserDetailException;
 import com.techcrack.quizAuthService.repository.UserRepository;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -30,12 +34,31 @@ public class UserService {
     }
 
     public void createUser(UserDto userDto) {
+        if (validateUserRegisterData(userDto))
+            throw new UserDetailException("Invalid user details to register new user. Please check the data.");
+
+        if (encoder == null)
+            throw new DependencyMissedException("Password encoder failed to auto wire.");
+
         User user = new User();
         user.setName(userDto.name());
         user.setUsername(userDto.username());
         user.setPassword(encoder.encode(userDto.password()));
         user.setEmail(userDto.email());
+
         repository.save(user);
+    }
+
+    private boolean validateUserRegisterData(UserDto userDto) {
+        return userDto == null ||
+                userDto.email() == null ||
+                !userDto.email().contains("@") ||
+                userDto.name() == null ||
+                userDto.name().isBlank() ||
+                userDto.username() == null ||
+                userDto.username().isBlank() ||
+                userDto.password() == null ||
+                userDto.password().isBlank();
     }
 
     public Optional<User> getAuthenticationDetails(String username) {
@@ -43,24 +66,45 @@ public class UserService {
     }
 
     public AuthenticatedResponse authenticateUser(AuthenticationRequest request) {
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        request.username(),
-                        request.password()
-                )
-        );
+        if (validateLoginCredential(request))
+            throw new UnAuthenticatedException("Invalid user credential");
+
+        Authentication authentication = null;
+
+        try {
+             authentication = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(
+                            request.username(),
+                            request.password()
+                    )
+            );
+        } catch (BadCredentialsException e) {
+            throw new UnAuthenticatedException("Invalid username or password");
+        }
 
         String token = jwtService.generateToken(request.username(), List.of("USER"));
 
         return new AuthenticatedResponse(authentication.getName(), token);
     }
 
+    private boolean validateLoginCredential(AuthenticationRequest request) {
+        return request == null ||
+                request.username() == null ||
+                request.username().isBlank() ||
+                request.password() == null ||
+                request.password().isBlank();
+    }
+
     public LoggedInUserDetail getCurrentUser() {
         CustomUserDetail userDetails = (CustomUserDetail) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
 
-        assert userDetails != null;
+        if (userDetails == null)
+            throw new UnAuthenticatedException("Failed to extract user details");
 
         User user = userDetails.getUser();
+
+        if (user == null)
+            throw new UserDetailException("Failed to extract user details.");
 
         return new LoggedInUserDetail(
                 user.getId(),
