@@ -1,9 +1,13 @@
 package com.techcrack.quizApiGateway.service;
 
+import com.techcrack.quizApiGateway.exception.JwtTokenException;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import io.jsonwebtoken.security.SignatureException;
+import io.jsonwebtoken.security.WeakKeyException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.stereotype.Service;
 
@@ -29,27 +33,43 @@ public class JwtService {
         return claimExtract.apply(claims);
     }
 
+    public Date extractExpiredDate(String token) {
+        return extractClaim(token, Claims::getExpiration);
+    }
+
     private Claims extractAllClaims(String token) {
-        return Jwts.parser()
-                .verifyWith(getKey())
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        try {
+            return Jwts.parser()
+                    .verifyWith(getKey())
+                    .build()
+                    .parseSignedClaims(token)
+                    .getPayload();
+        } catch (SignatureException e) {
+            throw new JwtTokenException("Invalid Signature key to parse the token");
+        }
     }
 
     private SecretKey getKey() {
-        return Keys.hmacShaKeyFor(
-                Decoders.BASE64.decode(configuration.getSecret())
-        );
+        try {
+            return Keys.hmacShaKeyFor(
+                    Decoders.BASE64.decode(configuration.getSecret())
+            );
+        } catch (WeakKeyException e) {
+            throw new JwtTokenException("Weak key : " + e.getMessage());
+        }
+
     }
 
     public boolean validateToken(String token) {
-        return !isTokenExpired(token);
+        try {
+            return !isTokenExpired(token);
+        } catch (ExpiredJwtException e) {
+            return false;
+        }
     }
 
     public boolean isTokenExpired(String token) {
-        final Date expiryTime = extractExpiration(token);
-        return expiryTime.before(new Date());
+        return extractExpiredDate(token).before(new Date());
     }
 
     public Date extractExpiration(String token) {
